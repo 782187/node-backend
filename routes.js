@@ -21,22 +21,24 @@ const routes = (fastify, options, done) => {
         }
       }
 
-      const data = await fastify.db.execute(
-        'SELECT * FROM users WHERE email = ?',
+      const data = await fastify.db.query(
+        'SELECT * FROM users WHERE email = $1',
         [email]
       );
-        if (data[0].length > 0) {
-            return reply.status(400).send({ error: 'Email already exists' });
-        }
+      
+      if (data.rows.length > 0) {
+        return reply.status(400).send({ error: 'Email already exists' });
+      }
+      
       const saltRounds = 10;
       const hashedPassword = await bcrypt.hash(password, saltRounds);
 
-      const [result] = await fastify.db.execute(
-        'INSERT INTO users (name, email, password, image) VALUES (?, ?, ?, ?)',
+      const result = await fastify.db.query(
+        'INSERT INTO users (name, email, password, image) VALUES ($1, $2, $3, $4) RETURNING id',
         [name, email, hashedPassword, fileData]
       );
 
-      return reply.send({ message: 'Form submitted successfully', userId: result.insertId });
+      return reply.send({ message: 'Form submitted successfully', userId: result.rows[0].id });
 
     } catch (error) {
       fastify.log.error(error);
@@ -47,70 +49,71 @@ const routes = (fastify, options, done) => {
   fastify.post('/login', async (request, reply) => {
     const { email, password } = request.body;
     try {
-      const [rows] = await fastify.db.execute(
-        'SELECT * FROM users WHERE email = ?',
+      const result = await fastify.db.query(
+        'SELECT * FROM users WHERE email = $1',
         [email]
       );    
-        if (rows.length === 0) {
-            return reply.status(400).send({ error: 'Invalid email or password' });
-        }
+      
+      if (result.rows.length === 0) {
+        return reply.status(400).send({ error: 'Invalid email or password' });
+      }
 
-        const user = rows[0];
-        const match = await bcrypt.compare(password, user.password);
-        if (!match) {
-            return reply.status(400).send({ error: 'Invalid email or password' });
-        }   
-        return reply.send({ message: 'Login successful', userId: user.id });
+      const user = result.rows[0];
+      const match = await bcrypt.compare(password, user.password);
+      if (!match) {
+        return reply.status(400).send({ error: 'Invalid email or password' });
+      }   
+      return reply.send({ message: 'Login successful', userId: user.id });
     } catch (error) {
-        fastify.log.error(error);
-        return reply.status(500).send({ error: 'Database error' });
+      fastify.log.error(error);
+      return reply.status(500).send({ error: 'Database error' });
     }
-    });
+  });
 
-    fastify.get('/users', async (request, reply) => {
-        try {
-            const [rows] = await fastify.db.execute('SELECT id, name, email FROM users');
-            return reply.send(rows);
-        } catch (error) {
-            fastify.log.error(error);
-            return reply.status(500).send({ error: 'Database error' });
-        }
-    });
+  fastify.get('/users', async (request, reply) => {
+    try {
+      const result = await fastify.db.query('SELECT id, name, email FROM users');
+      return reply.send(result.rows);
+    } catch (error) {
+      fastify.log.error(error);
+      return reply.status(500).send({ error: 'Database error' });
+    }
+  });
 
-    fastify.get('/uploads/:id', async (request, reply) => {
-        const { id } = request.params;
-        try {
-            const [rows] = await fastify.db.execute('SELECT image FROM users WHERE id = ?', [id]);
-            if (rows.length === 0 || !rows[0].image) {
-                return reply.status(404).send({ error: 'Image not found' });
-            }
-            const imageBuffer = rows[0].image;
-            reply.header('Content-Type', 'image/jpeg');
-            return reply.send(imageBuffer);
-        } catch (error){
-            fastify.log.error(error);
-            return reply.status(500).send({ error: 'Database error' });
-        }
-    });
+  fastify.get('/uploads/:id', async (request, reply) => {
+    const { id } = request.params;
+    try {
+      const result = await fastify.db.query('SELECT image FROM users WHERE id = $1', [id]);
+      if (result.rows.length === 0 || !result.rows[0].image) {
+        return reply.status(404).send({ error: 'Image not found' });
+      }
+      const imageBuffer = result.rows[0].image;
+      reply.header('Content-Type', 'image/jpeg');
+      return reply.send(imageBuffer);
+    } catch (error){
+      fastify.log.error(error);
+      return reply.status(500).send({ error: 'Database error' });
+    }
+  });
 
-    fastify.delete('/users/:id', async (request, reply) => {
-        const { id } = request.params;
-        try {
-            const [result] = await fastify.db.execute('DELETE FROM users WHERE id = ?', [id]);  
-            if (result.affectedRows === 0) {
-                return reply.status(404).send({ error: 'User not found' });
-            }
-            return reply.send({ message: 'User deleted successfully' });
-        } catch (error) {
-            fastify.log.error(error);
-            return reply.status(500).send({ error: 'Database error' });
-        }
-    });
+  fastify.delete('/users/:id', async (request, reply) => {
+    const { id } = request.params;
+    try {
+      const result = await fastify.db.query('DELETE FROM users WHERE id = $1 RETURNING *', [id]);  
+      if (result.rowCount === 0) {
+        return reply.status(404).send({ error: 'User not found' });
+      }
+      return reply.send({ message: 'User deleted successfully' });
+    } catch (error) {
+      fastify.log.error(error);
+      return reply.status(500).send({ error: 'Database error' });
+    }
+  });
 
-    fastify.get('/about', async (request, reply) => {
-        return reply.type('text/html').send('<h1>About Aaplishala</h1><p>Aaplishala is a platform dedicated to providing quality educational resources and tools to students and educators. Our mission is to enhance learning experiences through innovative solutions and community engagement.</p>');
-    });
-    
+  fastify.get('/about', async (request, reply) => {
+    return reply.type('text/html').send('<h1>About Aaplishala</h1><p>Aaplishala is a platform dedicated to providing quality educational resources and tools to students and educators. Our mission is to enhance learning experiences through innovative solutions and community engagement.</p>');
+  });
+  
   done();
 };
 
